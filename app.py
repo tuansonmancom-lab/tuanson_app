@@ -2811,6 +2811,7 @@ def render_full_application(conn):
                 st.info("No utilization logs or trip tickets created yet.")
 
         # --- ENGINEERING MOBILIZATION REQUESTS ---
+        # --- ENGINEERING MOBILIZATION REQUESTS ---
         with mp_tab5:
             st.subheader("🛠️ Engineering Mobilization Requests")
             st.caption("Approve or reject equipment/utility vehicle requests from Engineering, assign a unit, and optionally create a Trip Ticket.")
@@ -2819,6 +2820,41 @@ def render_full_application(conn):
             try:
                 if hasattr(conn, "sync"):
                     conn.sync()
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS equipment_requests (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        req_no TEXT UNIQUE NOT NULL,
+                        requested_by TEXT NOT NULL,
+                        project_name TEXT NOT NULL,
+                        activity TEXT,
+                        ref_po_or_dr TEXT,
+                        equipment_category TEXT NOT NULL,
+                        unit_type TEXT NOT NULL,
+                        quantity INTEGER DEFAULT 1,
+                        needed_date TEXT NOT NULL,
+                        duration_days REAL DEFAULT 1.0,
+                        pickup_location TEXT,
+                        dropoff_location TEXT,
+                        remarks TEXT,
+                        status TEXT DEFAULT 'Pending',
+                        assigned_unit TEXT,
+                        assigned_driver TEXT,
+                        motorpool_notes TEXT,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT
+                    )
+                """)
+                conn.commit()
+            except Exception as init_err:
+                st.error(f"⚠️ Could not initialize equipment_requests table: {init_err}")
+
+            status_filter = st.selectbox(
+                "Filter Requests",
+                ["Active (Pending / Approved / Mobilized)", "All Requests", "Returned / Rejected"],
+                key="mp_eq_filter"
+            )
+
+            try:
                 status_filter_norm = status_filter.strip().lower()
                 if "active" in status_filter_norm:
                     eq_rows = c.execute("""
@@ -2852,6 +2888,7 @@ def render_full_application(conn):
             except Exception as e:
                 st.error(f"⚠️ Could not load equipment_requests: {e}")
                 eq_rows = []
+
             if not eq_rows:
                 st.info("No mobilization requests in this view.")
             else:
