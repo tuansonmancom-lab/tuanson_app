@@ -8624,6 +8624,9 @@ elif role == "Engineering":
     # -------------------------------------------------------------------------
     # MODULE 3: MOTORPOOL EQUIPMENT & UTILITY VEHICLE MOBILIZATION REQUEST
     # -------------------------------------------------------------------------
+    # -------------------------------------------------------------------------
+    # MODULE 3: MOTORPOOL EQUIPMENT & UTILITY VEHICLE MOBILIZATION REQUEST
+    # -------------------------------------------------------------------------
     with tab_eng_motorpool:
         st.write("### 🚜 Request Motorpool Equipment / Utility Vehicle")
         st.info("Request Heavy Equipment or Utility Vehicles for materials delivery, hauling, and site mobilization.")
@@ -8634,30 +8637,35 @@ elif role == "Engineering":
         except Exception:
             mp_projects = ["General / Head Office"]
 
-        col_m1, col_m2, col_m3 = st.columns(3)
-        mp_project = col_m1.selectbox("Project Name", mp_projects, key="eng_mp_proj")
-        mp_category = col_m2.selectbox("Category", ["Utility Vehicle", "Heavy Equipment"], key="eng_mp_cat")
-        mp_needed_date = col_m3.date_input("Needed Date", value=datetime.now().date(), key="eng_mp_date")
-
-        col_m4, col_m5, col_m6 = st.columns(3)
+        # Category stays outside the form so Unit Type swaps cleanly
+        mp_category = st.selectbox("Category", ["Utility Vehicle", "Heavy Equipment"], key="eng_mp_cat")
         unit_choices = (
             ["Elf / Dropside Truck", "Pickup / Service Vehicle", "L300 / Utility Van", "Motorcycle (Site)"]
             if mp_category == "Utility Vehicle"
             else ["Dump Truck", "Payloader", "Backhoe / Excavator", "Transit Mixer", "Boom Truck", "Vibro Roller"]
         )
-        mp_unit_type = col_m4.selectbox("Unit Type", unit_choices, key="eng_mp_unit")
-        mp_qty = col_m5.number_input("Units Needed", min_value=1, max_value=20, value=1, step=1, key="eng_mp_qty")
-        mp_duration = col_m6.number_input("Est. Duration (Days)", min_value=0.5, value=1.0, step=0.5, key="eng_mp_days")
 
-        col_m7, col_m8, col_m9 = st.columns(3)
-        mp_activity = col_m7.text_input("Activity / Purpose", placeholder="e.g., Cement & rebar delivery", key="eng_mp_act")
-        mp_ref_doc = col_m8.text_input("Linked PO / DR # (Optional)", placeholder="e.g., PO-00123 or DR-45", key="eng_mp_ref")
-        mp_dropoff = col_m9.text_input("Drop-off / Site Location", placeholder="e.g., Cansojong / Brgy. site", key="eng_mp_drop")
+        with st.form("eng_mp_request_form", clear_on_submit=True):
+            col_m1, col_m2, col_m3 = st.columns(3)
+            mp_project = col_m1.selectbox("Project Name", mp_projects, key="eng_mp_proj")
+            mp_unit_type = col_m2.selectbox("Unit Type", unit_choices, key="eng_mp_unit")
+            mp_needed_date = col_m3.date_input("Needed Date", value=datetime.now().date(), key="eng_mp_date")
 
-        mp_pickup = st.text_input("Pickup / Loading Point", value="Cansojong Yard / Warehouse", key="eng_mp_pickup")
-        mp_remarks = st.text_area("Load / Mobilization Notes", placeholder="Weight, dimensions, standby instructions...", key="eng_mp_notes")
+            col_m4, col_m5, col_m6 = st.columns(3)
+            mp_qty = col_m4.number_input("Units Needed", min_value=1, max_value=20, value=1, step=1, key="eng_mp_qty")
+            mp_duration = col_m5.number_input("Est. Duration (Days)", min_value=0.5, value=1.0, step=0.5, key="eng_mp_days")
+            mp_ref_doc = col_m6.text_input("Linked PO / DR # (Optional)", placeholder="e.g., PO-00123 or DR-45", key="eng_mp_ref")
 
-        if st.button("📤 Submit Motorpool Request", type="primary", key="btn_submit_eng_mp"):
+            col_m7, col_m8 = st.columns(2)
+            mp_activity = col_m7.text_input("Activity / Purpose", placeholder="e.g., Cement & rebar delivery", key="eng_mp_act")
+            mp_dropoff = col_m8.text_input("Drop-off / Site Location", placeholder="e.g., Cansojong / Brgy. site", key="eng_mp_drop")
+
+            mp_pickup = st.text_input("Pickup / Loading Point", value="Cansojong Yard / Warehouse", key="eng_mp_pickup")
+            mp_remarks = st.text_area("Load / Mobilization Notes", placeholder="Weight, dimensions, standby instructions...", key="eng_mp_notes")
+
+            submitted_mp = st.form_submit_button("📤 Submit Motorpool Request", type="primary")
+
+        if submitted_mp:
             now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             requester_name = st.session_state.get("username") or st.session_state.get("logged_in_user") or "Engineering"
             seq_row = c.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM equipment_requests").fetchone()
@@ -8684,19 +8692,23 @@ elif role == "Engineering":
 
         st.markdown("---")
         st.write("#### 📋 Mobilization Requests Tracker")
-        eq_df = pd.read_sql_query("""
-            SELECT req_no AS 'Request #', project_name AS 'Project', equipment_category AS 'Category',
-                   unit_type AS 'Unit Type', quantity AS 'Qty', needed_date AS 'Needed Date',
-                   ref_po_or_dr AS 'PO/DR Ref', status AS 'Status',
-                   COALESCE(assigned_unit, '-') AS 'Assigned Unit',
-                   COALESCE(assigned_driver, '-') AS 'Driver'
-            FROM equipment_requests
-            ORDER BY id DESC
-        """, conn)
-        if not eq_df.empty:
-            st.dataframe(eq_df, width="stretch", hide_index=True)
-        else:
-            st.info("No equipment or utility vehicle requests yet.")
+        if st.button("🔄 Load / Refresh Requests Tracker", key="btn_load_eq_tracker"):
+            st.session_state["show_eq_tracker"] = True
+
+        if st.session_state.get("show_eq_tracker", False):
+            eq_df = pd.read_sql_query("""
+                SELECT req_no AS 'Request #', project_name AS 'Project', equipment_category AS 'Category',
+                       unit_type AS 'Unit Type', quantity AS 'Qty', needed_date AS 'Needed Date',
+                       ref_po_or_dr AS 'PO/DR Ref', status AS 'Status',
+                       COALESCE(assigned_unit, '-') AS 'Assigned Unit',
+                       COALESCE(assigned_driver, '-') AS 'Driver'
+                FROM equipment_requests
+                ORDER BY id DESC
+            """, conn)
+            if not eq_df.empty:
+                st.dataframe(eq_df, width="stretch", hide_index=True)
+            else:
+                st.info("No equipment or utility vehicle requests yet.")
 
 #==========================HRIS========================
 #=================================================================================
