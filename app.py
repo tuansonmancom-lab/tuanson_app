@@ -2819,59 +2819,25 @@ def render_full_application(conn):
             try:
                 if hasattr(conn, "sync"):
                     conn.sync()
-                c.execute("""
-                    CREATE TABLE IF NOT EXISTS equipment_requests (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        req_no TEXT UNIQUE NOT NULL,
-                        requested_by TEXT NOT NULL,
-                        project_name TEXT NOT NULL,
-                        activity TEXT,
-                        ref_po_or_dr TEXT,
-                        equipment_category TEXT NOT NULL,
-                        unit_type TEXT NOT NULL,
-                        quantity INTEGER DEFAULT 1,
-                        needed_date TEXT NOT NULL,
-                        duration_days REAL DEFAULT 1.0,
-                        pickup_location TEXT,
-                        dropoff_location TEXT,
-                        remarks TEXT,
-                        status TEXT DEFAULT 'Pending',
-                        assigned_unit TEXT,
-                        assigned_driver TEXT,
-                        motorpool_notes TEXT,
-                        created_at TEXT NOT NULL,
-                        updated_at TEXT
-                    )
-                """)
-                conn.commit()
-            except Exception as init_err:
-                st.error(f"⚠️ Could not initialize equipment_requests table: {init_err}")
-
-            status_filter = st.selectbox(
-                "Filter Requests",
-                ["Active (Pending / Approved / Mobilized)", "All Requests", "Returned / Rejected"],
-                key="mp_eq_filter"
-            )
-
-            try:
-                if status_filter == "Active (Pending / Approved / Mobilized)":
+                status_filter_norm = status_filter.strip().lower()
+                if "active" in status_filter_norm:
                     eq_rows = c.execute("""
                         SELECT id, req_no, requested_by, project_name, activity, ref_po_or_dr,
                                equipment_category, unit_type, quantity, needed_date, duration_days,
                                pickup_location, dropoff_location, remarks, status,
                                assigned_unit, assigned_driver, motorpool_notes
                         FROM equipment_requests
-                        WHERE status IN ('Pending', 'Approved', 'Mobilized')
+                        WHERE LOWER(TRIM(COALESCE(status, 'pending'))) IN ('pending', 'approved', 'mobilized')
                         ORDER BY id DESC
                     """).fetchall()
-                elif status_filter == "Returned / Rejected":
+                elif "returned" in status_filter_norm or "rejected" in status_filter_norm:
                     eq_rows = c.execute("""
                         SELECT id, req_no, requested_by, project_name, activity, ref_po_or_dr,
                                equipment_category, unit_type, quantity, needed_date, duration_days,
                                pickup_location, dropoff_location, remarks, status,
                                assigned_unit, assigned_driver, motorpool_notes
                         FROM equipment_requests
-                        WHERE status IN ('Returned', 'Rejected')
+                        WHERE LOWER(TRIM(COALESCE(status, ''))) IN ('returned', 'rejected')
                         ORDER BY id DESC
                     """).fetchall()
                 else:
