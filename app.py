@@ -2848,12 +2848,12 @@ def render_full_application(conn):
             except Exception as init_err:
                 st.error(f"⚠️ Could not initialize equipment_requests table: {init_err}")
 
-            try:
-    dbg_count = c.execute("SELECT COUNT(*) FROM equipment_requests").fetchone()[0]
-    dbg_dbs = conn.execute("PRAGMA database_list").fetchall()
-    st.caption(f"Motorpool DB check -> rows: {dbg_count} | conn: {type(conn).__name__} | dbs: {dbg_dbs}")
-except Exception as dbg_err:
-    st.caption(f"Motorpool DB check failed: {dbg_err}")
+                try:
+                    dbg_count = c.execute("SELECT COUNT(*) FROM equipment_requests").fetchone()[0]
+                    dbg_dbs = conn.execute("PRAGMA database_list").fetchall()
+                    st.caption(f"Motorpool DB check -> rows: {dbg_count} | conn: {type(conn).__name__} | dbs: {dbg_dbs}")
+                except Exception as dbg_err:
+                    st.caption(f"Motorpool DB check failed: {dbg_err}")             
               
             status_filter = st.selectbox(
                 "Filter Requests",
