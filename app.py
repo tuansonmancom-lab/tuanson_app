@@ -8595,6 +8595,8 @@ elif role == "Admin View All":
 #=================================================================================
 ### --- ROLE: ENGINEERING (Subcontractor Progress Billings & Rental Licenses) ---
 #=================================================================================
+### --- ROLE: ENGINEERING (Subcontractor Progress Billings & Rental Licenses) ---
+#=================================================================================
 elif role == "Engineering":
     st.subheader("👷 Engineering Dashboard - Project Progress Billings")
     st.caption("Verify site accomplishment and generate subcontractor / rental progress billings directly for Accounting.")
@@ -8602,9 +8604,40 @@ elif role == "Engineering":
     if st.button("🔄 Refresh Engineering Data", key="btn_refresh_engineering"):
         st.rerun()
 
-    tab_eng_billing, tab_eng_history = st.tabs([
-        "📝 Subcontractor & Rental Progress Billing", 
-        "📜 Billing History & APV Status"
+    # Ensure equipment_requests table exists (Turso/SQLite-safe DDL)
+    try:
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS equipment_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                req_no TEXT UNIQUE NOT NULL,
+                requested_by TEXT NOT NULL,
+                project_name TEXT NOT NULL,
+                activity TEXT,
+                ref_po_or_dr TEXT,
+                equipment_category TEXT NOT NULL,
+                unit_type TEXT NOT NULL,
+                quantity INTEGER DEFAULT 1,
+                needed_date TEXT NOT NULL,
+                duration_days REAL DEFAULT 1.0,
+                pickup_location TEXT,
+                dropoff_location TEXT,
+                remarks TEXT,
+                status TEXT DEFAULT 'Pending',
+                assigned_unit TEXT,
+                assigned_driver TEXT,
+                motorpool_notes TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT
+            )
+        """)
+        conn.commit()
+    except Exception:
+        pass
+
+    tab_eng_billing, tab_eng_history, tab_eng_motorpool = st.tabs([
+        "📝 Subcontractor & Rental Progress Billing",
+        "📜 Billing History & APV Status",
+        "🚜 Motorpool Mobilization Request"
     ])
 
     # -------------------------------------------------------------------------
@@ -8617,7 +8650,6 @@ elif role == "Engineering":
         # 1. Project & Activity Selection
         col_proj, col_act = st.columns(2)
         
-        # Extract plain string names from database tuples
         projects = [r[0] for r in c.execute("SELECT project_name FROM projects").fetchall()]
         if not projects:
             projects = ["No projects available"]
@@ -8639,7 +8671,6 @@ elif role == "Engineering":
 
         col_b1, col_b2 = st.columns(2)
 
-        # Billing Type Selection
         billing_type = col_b1.selectbox(
             "Billing Type",
             [
@@ -8649,7 +8680,6 @@ elif role == "Engineering":
             key="eng_billing_type"
         )
 
-        # Contractor / Subcontractor Name Selection
         suppliers = [r[0] for r in c.execute("SELECT supplier_name FROM suppliers").fetchall()]
         if not suppliers:
             suppliers = ["No Contractors Registered"]
@@ -8672,7 +8702,6 @@ elif role == "Engineering":
 
         gross_amount = col_c1.number_input("Gross Accomplishment / Billing Amount (₱)", min_value=0.0, step=1000.0, value=0.0, key="eng_gross_amt")
 
-        # Deductions: Retainage (10%) & EWT (2%)
         apply_retainage = col_c2.checkbox("Apply 10% Contract Retention Withholding", value=(billing_type == "Subcontractor (Labor Only)"), key="eng_apply_ret")
         apply_ewt = col_c3.checkbox("Apply 2% BIR Form 2307 Withholding Tax (WI160)", value=True, key="eng_apply_ewt")
 
@@ -8680,23 +8709,19 @@ elif role == "Engineering":
         ewt_amount = round(gross_amount * 0.02, 2) if apply_ewt else 0.0
         net_payable = max(0.0, round(gross_amount - retainage_amount - ewt_amount, 2))
 
-        # Financial Summary Display Box
         st.info(f"""
         📊 **Billing Summary:**
-        * **Gross Accomplishment:** ₱{gross_amount:,.2f}
-        * **Less 10% Retention:** -₱{retainage_amount:,.2f}
-        * **Less 2% BIR 2307 EWT:** -₱{ewt_amount:,.2f}
-        * **NET PAYABLE TO CONTRACTOR:** **₱{net_payable:,.2f}**
+- **Gross Accomplishment:** ₱{gross_amount:,.2f}
+- **Less 10% Retention:** -₱{retainage_amount:,.2f}
+- **Less 2% BIR 2307 EWT:** -₱{ewt_amount:,.2f}
+- **NET PAYABLE TO CONTRACTOR:** **₱{net_payable:,.2f}**
         """)
 
-        # Determine Accounting Category & Debit GL Account Code
         if billing_type == "Subcontractor (Labor Only)":
-            accounting_category = "Subcontract & Services"
-            debit_account_code = "60200" # Direct Subcontract / Labor Expense code
+            debit_account_code = "60200"
             debit_account_name = "Subcontract & Labor Expense"
         else:
-            accounting_category = "Equipment & Rental"
-            debit_account_code = "60200" # Equipment Rental Expense code
+            debit_account_code = "60200"
             debit_account_name = "Equipment & Rental Expense"
 
         if st.button("🚀 Submit Progress Billing to Accounting", type="primary", key="btn_submit_eng_billing"):
@@ -8711,7 +8736,6 @@ elif role == "Engineering":
                 doc_ref = f"{'PB' if billing_type == 'Subcontractor (Labor Only)' else 'RNT'}#{billing_ref_no.strip()}"
                 suggested_apv = generate_voucher_number(c, "apv_number", "APV")
 
-                # 1. Record Header Entry in Deliveries Table for Accounting APV Queue
                 c.execute("""
                     INSERT INTO deliveries 
                     (pono, supplier, project_name, dr_number, total_amount, received_date, payment_status, apv_number, apv_date) 
@@ -8727,22 +8751,18 @@ elif role == "Engineering":
                     current_time
                 ))
 
-                # 2. Record Double-Entry General Ledger Postings
-                # Debit: Expense (Gross Amount)
                 c.execute("""
                     INSERT INTO journal_entries 
                     (entry_date, voucher_no, account_code, account_name, debit, credit, ref_no, description, project_name, supplier)
                     VALUES (?, ?, ?, ?, ?, 0.0, ?, ?, ?, ?)
                 """, (current_time, suggested_apv, debit_account_code, debit_account_name, gross_amount, doc_ref, f"{billing_type}: {particulars}", selected_project, selected_contractor))
 
-                # Credit: Accounts Payable-Trade (Net Payable Amount)
                 c.execute("""
                     INSERT INTO journal_entries 
                     (entry_date, voucher_no, account_code, account_name, debit, credit, ref_no, description, project_name, supplier)
                     VALUES (?, ?, '20100', 'Accounts Payable-Trade', 0.0, ?, ?, ?, ?, ?)
                 """, (current_time, suggested_apv, net_payable, doc_ref, f"Payable accrued for {doc_ref}", selected_project, selected_contractor))
 
-                # Credit: Withholding Tax Payable (2% EWT) if applicable
                 if ewt_amount > 0:
                     c.execute("""
                         INSERT INTO journal_entries 
@@ -8750,7 +8770,6 @@ elif role == "Engineering":
                         VALUES (?, ?, '20400', 'Withholding Tax Payable - Expanded', 0.0, ?, ?, ?, ?, ?)
                     """, (current_time, suggested_apv, ewt_amount, doc_ref, f"2% EWT (WI160) withheld for {selected_contractor}", selected_project, selected_contractor))
 
-                # Credit: Contract Retention Payable (10% Retention) if applicable
                 if retainage_amount > 0:
                     c.execute("""
                         INSERT INTO journal_entries 
@@ -8799,6 +8818,83 @@ elif role == "Engineering":
             )
         else:
             st.info("No subcontractor or rental progress billings recorded yet.")
+
+    # -------------------------------------------------------------------------
+    # MODULE 3: MOTORPOOL EQUIPMENT & UTILITY VEHICLE MOBILIZATION REQUEST
+    # -------------------------------------------------------------------------
+    with tab_eng_motorpool:
+        st.write("### 🚜 Request Motorpool Equipment / Utility Vehicle")
+        st.info("Request Heavy Equipment or Utility Vehicles for materials delivery, hauling, and site mobilization.")
+
+        try:
+            proj_rows = c.execute("SELECT project_name FROM projects ORDER BY project_name ASC").fetchall()
+            mp_projects = [r[0] for r in proj_rows if r[0]] or ["General / Head Office"]
+        except Exception:
+            mp_projects = ["General / Head Office"]
+
+        col_m1, col_m2, col_m3 = st.columns(3)
+        mp_project = col_m1.selectbox("Project Name", mp_projects, key="eng_mp_proj")
+        mp_category = col_m2.selectbox("Category", ["Utility Vehicle", "Heavy Equipment"], key="eng_mp_cat")
+        mp_needed_date = col_m3.date_input("Needed Date", value=datetime.now().date(), key="eng_mp_date")
+
+        col_m4, col_m5, col_m6 = st.columns(3)
+        unit_choices = (
+            ["Elf / Dropside Truck", "Pickup / Service Vehicle", "L300 / Utility Van", "Motorcycle (Site)"]
+            if mp_category == "Utility Vehicle"
+            else ["Dump Truck", "Payloader", "Backhoe / Excavator", "Transit Mixer", "Boom Truck", "Vibro Roller"]
+        )
+        mp_unit_type = col_m4.selectbox("Unit Type", unit_choices, key="eng_mp_unit")
+        mp_qty = col_m5.number_input("Units Needed", min_value=1, max_value=20, value=1, step=1, key="eng_mp_qty")
+        mp_duration = col_m6.number_input("Est. Duration (Days)", min_value=0.5, value=1.0, step=0.5, key="eng_mp_days")
+
+        col_m7, col_m8, col_m9 = st.columns(3)
+        mp_activity = col_m7.text_input("Activity / Purpose", placeholder="e.g., Cement & rebar delivery", key="eng_mp_act")
+        mp_ref_doc = col_m8.text_input("Linked PO / DR # (Optional)", placeholder="e.g., PO-00123 or DR-45", key="eng_mp_ref")
+        mp_dropoff = col_m9.text_input("Drop-off / Site Location", placeholder="e.g., Cansojong / Brgy. site", key="eng_mp_drop")
+
+        mp_pickup = st.text_input("Pickup / Loading Point", value="Cansojong Yard / Warehouse", key="eng_mp_pickup")
+        mp_remarks = st.text_area("Load / Mobilization Notes", placeholder="Weight, dimensions, standby instructions...", key="eng_mp_notes")
+
+        if st.button("📤 Submit Motorpool Request", type="primary", key="btn_submit_eng_mp"):
+            now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            requester_name = st.session_state.get("username") or st.session_state.get("logged_in_user") or "Engineering"
+            seq_row = c.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM equipment_requests").fetchone()
+            req_no = f"EQ-{int(seq_row[0]):05d}"
+
+            try:
+                c.execute("""
+                    INSERT INTO equipment_requests (
+                        req_no, requested_by, project_name, activity, ref_po_or_dr,
+                        equipment_category, unit_type, quantity, needed_date, duration_days,
+                        pickup_location, dropoff_location, remarks, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)
+                """, (
+                    req_no, requester_name, mp_project, mp_activity.strip(), mp_ref_doc.strip(),
+                    mp_category, mp_unit_type, int(mp_qty), mp_needed_date.strftime("%Y-%m-%d"), float(mp_duration),
+                    mp_pickup.strip(), mp_dropoff.strip(), mp_remarks.strip(), now_ts, now_ts
+                ))
+                conn.commit()
+                st.cache_data.clear()
+                st.success(f"✅ Submitted {req_no} for {mp_unit_type} ({mp_category}).")
+                st.rerun()
+            except Exception as e:
+                st.error(f"❌ Could not submit request: {e}")
+
+        st.markdown("---")
+        st.write("#### 📋 Mobilization Requests Tracker")
+        eq_df = pd.read_sql_query("""
+            SELECT req_no AS 'Request #', project_name AS 'Project', equipment_category AS 'Category',
+                   unit_type AS 'Unit Type', quantity AS 'Qty', needed_date AS 'Needed Date',
+                   ref_po_or_dr AS 'PO/DR Ref', status AS 'Status',
+                   COALESCE(assigned_unit, '-') AS 'Assigned Unit',
+                   COALESCE(assigned_driver, '-') AS 'Driver'
+            FROM equipment_requests
+            ORDER BY id DESC
+        """, conn)
+        if not eq_df.empty:
+            st.dataframe(eq_df, width="stretch", hide_index=True)
+        else:
+            st.info("No equipment or utility vehicle requests yet.")
 
 #==========================HRIS========================
 #=================================================================================
