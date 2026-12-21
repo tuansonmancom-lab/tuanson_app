@@ -2610,15 +2610,17 @@ def render_full_application(conn):
 
     # ==========================================================================================
     # --- TAB 2: MOTORPOOL & FLEET MANAGEMENT ---
+    # --- TAB 2: MOTORPOOL & FLEET MANAGEMENT ---
     # ==========================================================================================
     with tab_motorpool:
         st.header("🚜 Motorpool & Fleet Management")
 
-        mp_tab1, mp_tab2, mp_tab3, mp_tab4 = st.tabs([
+        mp_tab1, mp_tab2, mp_tab3, mp_tab4, mp_tab5 = st.tabs([
             "📋 Fleet Registry", 
             "⛽ Fuel Consumption Log", 
             "🛠️ Repairs & Maintenance", 
-            "🎟️ Trip Tickets & Dispatch"
+            "🎟️ Trip Tickets & Dispatch",
+            "🚜 Mobilization Requests"
         ])
 
         vehicles_db = c.execute("SELECT plate_no, unit_name, status FROM vehicles").fetchall()
@@ -2725,12 +2727,10 @@ def render_full_application(conn):
             else:
                 st.info("No maintenance history logged yet.")
 
-        # --- TRIP TICKETS & DISPATCH ---
         # --- TRIP TICKETS & EQUIPMENT UTILIZATION LOG ---
         with mp_tab4:
             st.subheader("Vehicle Dispatch & Equipment Utilization Logs")
             
-            # Fetch vehicle plate and type mapping
             vehicles_db = c.execute("SELECT plate_no, unit_name, unit_type FROM vehicles").fetchall()
             
             if not vehicles_db:
@@ -2740,15 +2740,12 @@ def render_full_application(conn):
                 vehicle_options = list(vehicle_dict.keys())
 
                 with st.expander("🎫 Issue New Dispatch / Equipment Time Ticket"):
-                    # Selected vehicle selector outside form to allow live label updates
                     sel_v_key = st.selectbox("Select Unit / Equipment", vehicle_options, key="t_v_s")
                     selected_plate, unit_category = vehicle_dict[sel_v_key]
 
-                    # Heavy equipment detection keywords
                     heavy_keywords = ["excavator", "backhoe", "generator", "bulldozer", "crane", "grader", "loader"]
                     is_heavy = any(k in unit_category.lower() for k in heavy_keywords)
 
-                    # Dynamic form labels based on unit type
                     lbl_person = "Operator Name" if is_heavy else "Assigned Driver"
                     lbl_loc = "Project Site / Station" if is_heavy else "Destination"
                     lbl_purpose = "Work Activity / Scope" if is_heavy else "Trip Purpose / Load Details"
@@ -2786,7 +2783,6 @@ def render_full_application(conn):
                             st.success(f"✅ Log ticket recorded for {selected_plate}!")
                             st.rerun()
 
-            # Display merged logs table with calculated total utilization
             trips_df = pd.read_sql_query("""
                 SELECT 
                     t.id AS 'Ticket #',
@@ -2814,302 +2810,108 @@ def render_full_application(conn):
             else:
                 st.info("No utilization logs or trip tickets created yet.")
 
+        # --- ENGINEERING MOBILIZATION REQUESTS ---
+        with mp_tab5:
+            st.subheader("🛠️ Engineering Mobilization Requests")
+            st.caption("Approve or reject equipment/utility vehicle requests from Engineering, assign a unit, and optionally create a Trip Ticket.")
 
-# Standalone runner
-#if __name__ == "__main__":
-#    st.set_page_config(page_title="Tuanson Construction - Procurement & Motorpool", layout="wide")
-#    st.title("🏗️ Tuanson Construction - Procurement & Inventory")
-#    db_conn = sqlite3.connect("enterprise_erp.db", check_same_thread=False)
-#    render_full_application(db_conn)
+            status_filter = st.selectbox(
+                "Filter Requests",
+                ["Active (Pending / Approved / Mobilized)", "All Requests", "Returned / Rejected"],
+                key="mp_eq_filter"
+            )
 
+            try:
+                if status_filter == "Active (Pending / Approved / Mobilized)":
+                    eq_rows = c.execute("""
+                        SELECT id, req_no, requested_by, project_name, activity, ref_po_or_dr,
+                               equipment_category, unit_type, quantity, needed_date, duration_days,
+                               pickup_location, dropoff_location, remarks, status,
+                               assigned_unit, assigned_driver, motorpool_notes
+                        FROM equipment_requests
+                        WHERE status IN ('Pending', 'Approved', 'Mobilized')
+                        ORDER BY id DESC
+                    """).fetchall()
+                elif status_filter == "Returned / Rejected":
+                    eq_rows = c.execute("""
+                        SELECT id, req_no, requested_by, project_name, activity, ref_po_or_dr,
+                               equipment_category, unit_type, quantity, needed_date, duration_days,
+                               pickup_location, dropoff_location, remarks, status,
+                               assigned_unit, assigned_driver, motorpool_notes
+                        FROM equipment_requests
+                        WHERE status IN ('Returned', 'Rejected')
+                        ORDER BY id DESC
+                    """).fetchall()
+                else:
+                    eq_rows = c.execute("""
+                        SELECT id, req_no, requested_by, project_name, activity, ref_po_or_dr,
+                               equipment_category, unit_type, quantity, needed_date, duration_days,
+                               pickup_location, dropoff_location, remarks, status,
+                               assigned_unit, assigned_driver, motorpool_notes
+                        FROM equipment_requests
+                        ORDER BY id DESC
+                    """).fetchall()
+            except Exception as e:
+                st.error(f"⚠️ Could not load equipment_requests: {e}")
+                eq_rows = []
 
-#==================================MOTORPOOL============
-import streamlit as st
-import pandas as pd
-from datetime import datetime
+            if not eq_rows:
+                st.info("No mobilization requests in this view.")
+            else:
+                plate_choices = [""] + [v[0] for v in vehicles_db]
+                status_opts = ["Pending", "Approved", "Mobilized", "Returned", "Rejected"]
 
-def render_motorpool_module(conn):
-    c = conn.cursor()
+                for row in eq_rows:
+                    (req_id, req_no, req_by, proj, act, ref_doc, cat, utype,
+                     qty, ndate, dur, pickup, drop_loc, rem, status, a_unit, a_driver, mp_notes) = row
 
-    # --- 1. DATABASE TABLE INITIALIZATION ---
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS vehicles (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            plate_no TEXT UNIQUE NOT NULL,
-            unit_name TEXT NOT NULL,
-            unit_type TEXT,
-            status TEXT DEFAULT 'Operational',
-            assigned_project TEXT,
-            starting_odometer REAL DEFAULT 0.0
-        )
-    """)
+                    with st.expander(f"{req_no} | {proj} | {utype} (x{qty}) — {status}"):
+                        st.write(
+                            f"**Requested by:** {req_by} | **Category:** {cat} | **Needed:** {ndate} ({dur}d) | **PO/DR:** {ref_doc or '-'}"
+                        )
+                        st.write(f"**Pickup:** {pickup or '-'} → **Drop-off:** {drop_loc or '-'}")
+                        if act or rem:
+                            st.caption(f"Activity: {act or '-'} | Notes: {rem or '-'}")
 
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS fuel_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            log_date TEXT NOT NULL,
-            plate_no TEXT NOT NULL,
-            driver TEXT,
-            liters REAL NOT NULL,
-            price_per_liter REAL NOT NULL,
-            total_cost REAL NOT NULL,
-            odometer_reading REAL,
-            project_name TEXT,
-            remarks TEXT
-        )
-    """)
+                        c1, c2, c3 = st.columns(3)
+                        matched_pick = plate_choices.index(a_unit) if a_unit in plate_choices else 0
+                        picked_plate = c1.selectbox("Fleet Plate / Tag", plate_choices, index=matched_pick, key=f"mp_eq_pick_{req_id}")
+                        unit_val = c1.text_input("Or Custom / Rental Unit ID", value=a_unit or "", key=f"mp_eq_unit_{req_id}")
+                        driver_val = c2.text_input("Driver / Operator", value=a_driver or "", key=f"mp_eq_drv_{req_id}")
+                        next_status = c3.selectbox(
+                            "Status",
+                            status_opts,
+                            index=status_opts.index(status) if status in status_opts else 0,
+                            key=f"mp_eq_st_{req_id}"
+                        )
+                        notes_val = st.text_input("Motorpool Remarks", value=mp_notes or "", key=f"mp_eq_note_{req_id}")
+                        create_ticket = st.checkbox("Also issue an Open Trip Ticket in Tab 4", value=False, key=f"mp_eq_tkt_{req_id}")
 
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS maintenance_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            service_date TEXT NOT NULL,
-            plate_no TEXT NOT NULL,
-            service_type TEXT NOT NULL,
-            description TEXT,
-            cost REAL NOT NULL,
-            mechanic_vendor TEXT,
-            odometer_reading REAL
-        )
-    """)
+                        if st.button("💾 Save Dispatch Update", key=f"mp_eq_save_{req_id}", type="primary"):
+                            final_unit = (picked_plate or unit_val).strip()
+                            now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                            try:
+                                c.execute("""
+                                    UPDATE equipment_requests
+                                    SET assigned_unit = ?, assigned_driver = ?, status = ?,
+                                        motorpool_notes = ?, updated_at = ?
+                                    WHERE id = ?
+                                """, (final_unit, driver_val.strip(), next_status, notes_val.strip(), now_ts, req_id))
 
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS trip_tickets (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ticket_date TEXT NOT NULL,
-            plate_no TEXT NOT NULL,
-            driver TEXT NOT NULL,
-            destination TEXT NOT NULL,
-            purpose TEXT,
-            start_km REAL,
-            end_km REAL,
-            status TEXT DEFAULT 'Open'
-        )
-    """)
-    conn.commit()
+                                if create_ticket and final_unit:
+                                    tkt_purpose = f"{req_no}: {act or utype}" + (f" ({ref_doc})" if ref_doc else "")
+                                    c.execute("""
+                                        INSERT INTO trip_tickets (ticket_date, plate_no, driver, destination, purpose, start_km, end_km, status)
+                                        VALUES (?, ?, ?, ?, ?, 0.0, NULL, 'Open')
+                                    """, (ndate, final_unit, driver_val.strip() or "TBD", drop_loc or proj, tkt_purpose))
 
-    # --- 2. HEADER & TABS ---
-    st.header("🚜 Motorpool & Fleet Management")
-
-    mp_tab1, mp_tab2, mp_tab3, mp_tab4 = st.tabs([
-        "📋 Fleet Registry", 
-        "⛽ Fuel Consumption Log", 
-        "🛠️ Repairs & Maintenance", 
-        "🎟️ Trip Tickets & Dispatch"
-    ])
-
-    # Dynamic Helper Data
-    vehicles_db = c.execute("SELECT plate_no, unit_name, status FROM vehicles").fetchall()
-    vehicle_options = [f"{v[0]} - {v[1]}" for v in vehicles_db] if vehicles_db else []
-
-    # ==========================================================================================
-    # --- TAB 1: FLEET REGISTRY ---
-    # ==========================================================================================
-    with mp_tab1:
-        st.subheader("Vehicle & Heavy Equipment Inventory")
-
-        with st.expander("➕ Register New Vehicle / Asset"):
-            with st.form("add_vehicle_form", clear_on_submit=True):
-                col_v1, col_v2, col_v3 = st.columns(3)
-                p_no = col_v1.text_input("Plate No. / Asset Tag *", placeholder="e.g., ABC-1234 or DUMP-01").strip()
-                u_name = col_v2.text_input("Unit Description *", placeholder="e.g., Isuzu Forward Dump Truck").strip()
-                u_type = col_v3.selectbox("Unit Category", ["Dump Truck", "Transit Mixer", "Pickup", "Backhoe / Excavator", "Generator", "Light Vehicle", "Other"])
-
-                col_v4, col_v5 = st.columns(2)
-                v_status = col_v4.selectbox("Initial Status", ["Operational", "Under Maintenance", "Standby / Idle", "Decommissioned"])
-                init_odo = col_v5.number_input("Starting Odometer / Hour Meter", min_value=0.0, value=0.0, step=10.0)
-
-                btn_add_v = st.form_submit_button("Save Unit to Fleet")
-
-                if btn_add_v:
-                    if not p_no or not u_name:
-                        st.error("⚠️ Plate Number and Unit Description are required.")
-                    else:
-                        try:
-                            c.execute("""
-                                INSERT INTO vehicles (plate_no, unit_name, unit_type, status, starting_odometer)
-                                VALUES (?, ?, ?, ?, ?)
-                            """, (p_no.upper(), u_name, u_type, v_status, init_odo))
-                            conn.commit()
-                            st.success(f"✅ Vehicle {p_no.upper()} added to fleet!")
-                            st.rerun()
-                        except Exception as e:
-                            st.error(f"⚠️ Error adding vehicle: {e}")
-
-        fleet_df = pd.read_sql_query("SELECT id, plate_no AS 'Plate/Tag', unit_name AS 'Unit', unit_type AS 'Type', status AS 'Status', starting_odometer AS 'Start Odo/Hrs' FROM vehicles", conn)
-        
-        if not fleet_df.empty:
-            st.dataframe(fleet_df, width="stretch", hide_index=True)
-        else:
-            st.info("No vehicles currently registered in the motorpool.")
-
-    # ==========================================================================================
-    # --- TAB 2: FUEL CONSUMPTION LOG ---
-    # ==========================================================================================
-    with mp_tab2:
-        st.subheader("Fuel Dispensing & Refueling Logs")
-
-        if not vehicle_options:
-            st.warning("⚠️️ Please register vehicles in the Fleet Registry tab before logging fuel.")
-        else:
-            with st.form("log_fuel_form", clear_on_submit=True):
-                col_f1, col_f2, col_f3 = st.columns(3)
-                selected_v = col_f1.selectbox("Select Vehicle", vehicle_options)
-                fuel_date = col_f2.date_input("Refueling Date", value=datetime.now().date())
-                driver_name = col_f3.text_input("Driver / Operator Name")
-
-                col_f4, col_f5, col_f6 = st.columns(3)
-                liters_val = col_f4.number_input("Liters Dispensed", min_value=0.01, value=10.0, step=1.0)
-                price_val = col_f5.number_input("Price / Liter (₱)", min_value=0.0, value=65.0, step=0.5)
-                odo_val = col_f6.number_input("Current Odometer / Hour Meter", min_value=0.0, value=0.0, step=10.0)
-
-                col_f7, col_f8 = st.columns(2)
-                proj_charge = col_f7.text_input("Project Charged To", placeholder="e.g., Site A - Road Project")
-                fuel_remarks = col_f8.text_input("Remarks / Refueling Receipt #")
-
-                btn_log_fuel = st.form_submit_button("Log Fuel Expense")
-
-                if btn_log_fuel:
-                    target_plate = selected_v.split(" - ")[0]
-                    calc_total = round(liters_val * price_val, 2)
-
-                    try:
-                        c.execute("""
-                            INSERT INTO fuel_logs (log_date, plate_no, driver, liters, price_per_liter, total_cost, odometer_reading, project_name, remarks)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """, (fuel_date.strftime('%Y-%m-%d'), target_plate, driver_name, liters_val, price_val, calc_total, odo_val, proj_charge, fuel_remarks))
-                        conn.commit()
-                        st.success(f"⛽ Logged {liters_val}L (₱{calc_total:,.2f}) for {target_plate}")
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"⚠️ Error logging fuel: {e}")
-
-        st.markdown("---")
-        fuel_df = pd.read_sql_query("""
-            SELECT log_date AS 'Date', plate_no AS 'Plate/Tag', driver AS 'Driver', 
-                   liters AS 'Liters', price_per_liter AS 'Price/L', total_cost AS 'Total Cost', 
-                   odometer_reading AS 'Odometer', project_name AS 'Project', remarks AS 'Remarks'
-            FROM fuel_logs ORDER BY log_date DESC
-        """, conn)
-
-        if not fuel_df.empty:
-            st.dataframe(fuel_df.style.format({"Total Cost": "₱{:,.2f}", "Price/L": "₱{:,.2f}", "Liters": "{:,.2f}"}), width="stretch", hide_index=True)
-        else:
-            st.info("No fuel records found.")
-
-    # ==========================================================================================
-    # --- TAB 3: REPAIRS & MAINTENANCE ---
-    # ==========================================================================================
-    with mp_tab3:
-        st.subheader("Vehicle Service & Preventive Maintenance Records")
-
-        if not vehicle_options:
-            st.warning("⚠️ Register vehicles first in the Fleet Registry tab.")
-        else:
-            with st.form("log_maint_form", clear_on_submit=True):
-                col_m1, col_m2, col_m3 = st.columns(3)
-                m_v = col_m1.selectbox("Select Vehicle", vehicle_options, key="maint_v_select")
-                m_date = col_m2.date_input("Service Date", value=datetime.now().date())
-                m_type = col_m3.selectbox("Service Type", ["Preventive Maintenance (PMS)", "Engine Repair", "Tire Replacement", "Electrical", "Body Work / Painting", "Other"])
-
-                col_m4, col_m5, col_m6 = st.columns(3)
-                m_cost = col_m4.number_input("Repair / Parts Cost (₱)", min_value=0.0, value=0.0, step=100.0)
-                m_vendor = col_m5.text_input("Mechanic / Service Shop Vendor")
-                m_odo = col_m6.number_input("Service Odometer / Hour Meter", min_value=0.0, value=0.0, step=10.0)
-
-                m_desc = st.text_area("Scope of Work / Parts Replaced", placeholder="e.g., Changed engine oil, replaced oil filter, adjusted brakes.")
-
-                btn_log_maint = st.form_submit_button("Record Maintenance Entry")
-
-                if btn_log_maint:
-                    target_plate = m_v.split(" - ")[0]
-                    try:
-                        c.execute("""
-                            INSERT INTO maintenance_logs (service_date, plate_no, service_type, description, cost, mechanic_vendor, odometer_reading)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """, (m_date.strftime('%Y-%m-%d'), target_plate, m_type, m_desc, m_cost, m_vendor, m_odo))
-                        conn.commit()
-                        st.success(f"🛠️ Maintenance record for {target_plate} saved!")
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"⚠️ Error logging maintenance: {e}")
-
-        st.markdown("---")
-        maint_df = pd.read_sql_query("""
-            SELECT service_date AS 'Date', plate_no AS 'Plate/Tag', service_type AS 'Type', 
-                   description AS 'Work Description', cost AS 'Cost', mechanic_vendor AS 'Shop/Vendor',
-                   odometer_reading AS 'Odometer'
-            FROM maintenance_logs ORDER BY service_date DESC
-        """, conn)
-
-        if not maint_df.empty:
-            st.dataframe(maint_df.style.format({"Cost": "₱{:,.2f}"}), width="stretch", hide_index=True)
-        else:
-            st.info("No maintenance history logged yet.")
-
-    # ==========================================================================================
-    # --- TAB 4: TRIP TICKETS & DISPATCH ---
-    # ==========================================================================================
-    with mp_tab4:
-        st.subheader("Vehicle Dispatch & Trip Tickets")
-
-        if not vehicle_options:
-            st.warning("⚠️ Register vehicles first in the Fleet Registry tab.")
-        else:
-            with st.expander("🎫 Issue New Trip Ticket"):
-                with st.form("issue_trip_form", clear_on_submit=True):
-                    col_t1, col_t2, col_t3 = st.columns(3)
-                    t_v = col_t1.selectbox("Select Vehicle", vehicle_options, key="trip_v_select")
-                    t_date = col_t2.date_input("Trip Date", value=datetime.now().date())
-                    t_driver = col_t3.text_input("Assigned Driver")
-
-                    col_t4, col_t5 = st.columns(2)
-                    t_dest = col_t4.text_input("Destination")
-                    t_purpose = col_t5.text_input("Trip Purpose / Load Details")
-
-                    col_t6, col_t7 = st.columns(2)
-                    t_start_km = col_t6.number_input("Departure Odometer (KM)", min_value=0.0, value=0.0, step=1.0)
-                    t_end_km = col_t7.number_input("Arrival Odometer (KM) - Optional", min_value=0.0, value=0.0, step=1.0)
-
-                    btn_issue_ticket = st.form_submit_button("Issue Dispatch Ticket")
-
-                    if btn_issue_ticket:
-                        target_plate = t_v.split(" - ")[0]
-                        try:
-                            c.execute("""
-                                INSERT INTO trip_tickets (ticket_date, plate_no, driver, destination, purpose, start_km, end_km, status)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                            """, (
-                                t_date.strftime('%Y-%m-%d'), target_plate, t_driver, t_dest, t_purpose, 
-                                t_start_km, t_end_km if t_end_km > 0 else None,
-                                'Completed' if t_end_km > 0 else 'Open'
-                            ))
-                            conn.commit()
-                            st.success(f"🎫 Trip ticket issued for {target_plate}!")
-                            st.rerun()
-                        except Exception as e:
-                            st.error(f"⚠️ Error creating trip ticket: {e}")
-
-        st.markdown("---")
-        trips_df = pd.read_sql_query("""
-            SELECT id AS 'Ticket #', ticket_date AS 'Date', plate_no AS 'Plate/Tag', 
-                   driver AS 'Driver', destination AS 'Destination', purpose AS 'Purpose',
-                   start_km AS 'Start KM', end_km AS 'End KM', status AS 'Status'
-            FROM trip_tickets ORDER BY id DESC
-        """, conn)
-
-        if not trips_df.empty:
-            st.dataframe(trips_df, width="stretch", hide_index=True)
-        else:
-            st.info("No trip tickets created yet.")
-
-# Main Execution standard check
-#if __name__ == "__main__":
-#    import sqlite3
-#    conn = sqlite3.connect("enterprise_erp.db", check_same_thread=False)
-#    render_motorpool_module(conn)
-
-#==================================end Motorpool=======
-
+                                conn.commit()
+                                st.cache_data.clear()
+                                st.success(f"✅ Updated {req_no} ({next_status}).")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"⚠️ Error updating request: {e}")
+                #====================end of motorpool=============================
 # ====================================================
 # --- AUTOMATIC DATABASE SCHEMA MIGRATION ---
 # ====================================================
